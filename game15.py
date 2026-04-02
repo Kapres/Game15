@@ -12,34 +12,57 @@ Controls:
 
 from __future__ import annotations
 
+import os
 import sys
-import tty
-import termios
 
 from puzzle import Board, shuffle
+
+# Detect platform for keyboard input and screen clear
+_WINDOWS = sys.platform == "win32"
 
 
 # ----------------------------------------------------------------------
 # Keyboard input
 # ----------------------------------------------------------------------
 
-def read_key() -> bytes:
-    """Read a single keypress (or escape sequence) from stdin in raw mode."""
-    fd = sys.stdin.fileno()
-    old = termios.tcgetattr(fd)
-    try:
-        tty.setraw(fd)
-        ch = sys.stdin.buffer.read(1)
-        if ch == b"\x1b":
-            # Possible arrow key: ESC [ A/B/C/D
-            ch2 = sys.stdin.buffer.read(1)
-            if ch2 == b"[":
-                ch3 = sys.stdin.buffer.read(1)
-                return b"\x1b[" + ch3
-            return ch  # lone ESC
-        return ch
-    finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+if _WINDOWS:
+    import msvcrt
+
+    def read_key() -> bytes:
+        """Read a keypress on Windows using msvcrt."""
+        ch = msvcrt.getwch()
+        if ch in ("\x00", "\xe0"):
+            # Special key: arrow keys, function keys, etc.
+            ch2 = msvcrt.getwch()
+            special = {
+                "H": b"\x1b[A",  # Arrow Up
+                "P": b"\x1b[B",  # Arrow Down
+                "M": b"\x1b[C",  # Arrow Right
+                "K": b"\x1b[D",  # Arrow Left
+            }
+            return special.get(ch2, b"")
+        return ch.encode("utf-8", errors="replace")
+
+else:
+    import tty
+    import termios
+
+    def read_key() -> bytes:
+        """Read a single keypress (or escape sequence) from stdin in raw mode."""
+        fd = sys.stdin.fileno()
+        old = termios.tcgetattr(fd)
+        try:
+            tty.setraw(fd)
+            ch = sys.stdin.buffer.read(1)
+            if ch == b"\x1b":
+                ch2 = sys.stdin.buffer.read(1)
+                if ch2 == b"[":
+                    ch3 = sys.stdin.buffer.read(1)
+                    return b"\x1b[" + ch3
+                return ch
+            return ch
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old)
 
 
 def parse_input(key: bytes) -> str | None:
@@ -54,7 +77,7 @@ def parse_input(key: bytes) -> str | None:
         b"j": "down",  b"J": "down",
         b"h": "left",  b"H": "left",
         b"l": "right", b"L": "right",
-        # arrow keys
+        # arrow keys (both platforms use same escape sequences internally)
         b"\x1b[A": "up",
         b"\x1b[B": "down",
         b"\x1b[C": "right",
@@ -115,8 +138,11 @@ def render_win(moves: int) -> str:
 # ----------------------------------------------------------------------
 
 def _clear() -> None:
-    sys.stdout.write("\x1b[H\x1b[J")
-    sys.stdout.flush()
+    if _WINDOWS:
+        os.system("cls")
+    else:
+        sys.stdout.write("\x1b[H\x1b[J")
+        sys.stdout.flush()
 
 
 def run_game() -> None:
@@ -128,7 +154,6 @@ def run_game() -> None:
 
         if board.is_solved():
             print(render_win(moves))
-            # Wait for R or Q
             while True:
                 key = read_key()
                 action = parse_input(key)
